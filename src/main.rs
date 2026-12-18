@@ -58,7 +58,7 @@ use gpui::{
     deferred, div, point, prelude::*, px, relative, rgb, size, svg, uniform_list,
 };
 use gpui_component::{
-    Root, WindowExt,
+    Root, Sizable, WindowExt,
     input::{Input, InputEvent, InputState},
     scroll::{Scrollbar, ScrollbarShow},
     theme::{Theme, ThemeMode},
@@ -401,7 +401,7 @@ const MENUS: &[Menu] = &[
             SEP,
             H("Side panel"),
             A("Data inspector", "F2", C::Panel(SidePanel::Inspector)),
-            A("Structure (ELF)", "F7", C::Panel(SidePanel::Structure)),
+            A("Structure", "F7", C::Panel(SidePanel::Structure)),
             A("Value search", "F8", C::Panel(SidePanel::ValueSearch)),
             A("Bookmarks", "F9", C::Panel(SidePanel::Bookmarks)),
             A("Strings", "F10", C::Panel(SidePanel::Strings)),
@@ -5703,9 +5703,12 @@ impl HexEditor {
                         let editing = this.asm_edit == Some(off);
                         // While editing, the instruction columns become a text box.
                         let editor = editing.then(|| {
+                            // A fixed width: the row has no width of its own to share out,
+                            // and a small box so the row keeps its height.
                             div()
-                                .flex_1()
-                                .child(Input::new(&this.asm_input))
+                                .w(px(300.))
+                                .flex_none()
+                                .child(Input::new(&this.asm_input).xsmall())
                                 // Escape cancels the edit.
                                 .capture_key_down(cx.listener(
                                     |this, ev: &KeyDownEvent, window, cx| {
@@ -5757,6 +5760,7 @@ impl HexEditor {
                                     div()
                                         .id(("code-operands", row))
                                         .flex_1()
+                                        .min_w(px(0.))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_color(rgb(if jump.is_some() {
@@ -5788,10 +5792,14 @@ impl HexEditor {
                                 d.child(
                                     div()
                                         .flex_none()
-                                        .max_w(px(180.))
+                                        .max_w(px(160.))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
-                                        .text_color(rgb(MODIFIED_FG()))
+                                        .text_color(rgb(if name.starts_with("sub_") {
+                                            DIM()
+                                        } else {
+                                            DIFF_FG() // PS3 system functions: orange
+                                        }))
                                         .child(format!("◆ {name}")),
                                 )
                             })
@@ -5882,6 +5890,14 @@ impl HexEditor {
         if self.doc.is_none() {
             return Self::panel_hint("Open a file to see its code.");
         }
+        // Encrypted PS3 executables have no readable code until decrypted.
+        if self.read_bytes(0, 4) == b"SCE\0" {
+            return Self::panel_hint(
+                "This is an encrypted PS3 executable (SELF), so its code can't be read yet. \
+                 Decrypt it first: in RPCS3, Utilities > Decrypt PS3 Binaries, then open the \
+                 .elf it makes. The Structure panel (F7) shows this file's headers.",
+            );
+        }
         // The disassembler reads PowerPC (PS3) code. Other ELF programs (PS4,
         // PC) would just show nonsense, so say what the file is instead.
         if let Some(summary) = self.parse_elf().map(|e| e.summary) {
@@ -5932,36 +5948,37 @@ impl HexEditor {
             Some(i) => format!("{} functions", i.functions.len()),
             None => String::new(),
         };
+        // Tabs and Re-analyse on one line, the counts underneath.
         let header = div()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.))
+            .flex_col()
+            .gap(px(6.))
             .px(px(10.))
             .py(px(8.))
             .font_family(UI_FONT)
             .text_size(px(12.))
             .border_b_1()
             .border_color(rgb(BORDER()))
-            .child(tabs)
             .child(
                 div()
-                    .flex_1()
-                    .text_color(rgb(FAINT()))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(summary),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(tabs)
+                    .child(div().flex_1())
+                    .child(small_button(
+                        "code-reanalyse",
+                        "Re-analyse",
+                        cx,
+                        |this, _, _| {
+                            this.code_index = None;
+                            this.ensure_code_index();
+                            this.message = "Code analysed again".into();
+                        },
+                    )),
             )
-            .child(small_button(
-                "code-reanalyse",
-                "Re-analyse",
-                cx,
-                |this, _, _| {
-                    this.code_index = None;
-                    this.ensure_code_index();
-                    this.message = "Code analysed again".into();
-                },
-            ));
+            .child(div().text_color(rgb(FAINT())).child(summary));
         let body = match view {
             CodeView::Listing => self.render_code_listing(cx),
             CodeView::Functions => self.render_functions(cx),
@@ -6032,8 +6049,9 @@ impl HexEditor {
                             .when(renaming, |d| {
                                 d.child(
                                     div()
-                                        .flex_1()
-                                        .child(Input::new(&this.rename_input))
+                                        .w(px(240.))
+                                        .flex_none()
+                                        .child(Input::new(&this.rename_input).xsmall())
                                         .capture_key_down(cx.listener(
                                             |this, ev: &KeyDownEvent, window, cx| {
                                                 if ev.keystroke.key == "escape" {
@@ -6051,11 +6069,7 @@ impl HexEditor {
                                         .flex_1()
                                         .overflow_hidden()
                                         .whitespace_nowrap()
-                                        .text_color(rgb(if imported {
-                                            MODIFIED_FG()
-                                        } else {
-                                            FG()
-                                        }))
+                                        .text_color(rgb(if imported { DIFF_FG() } else { FG() }))
                                         .child(name),
                                 )
                             })
@@ -6135,7 +6149,13 @@ impl HexEditor {
                     .as_ref()
                     .and_then(|i| i.image.u32_at(r.from))
                     .unwrap_or(0);
-                let insn = ppc::decode(word, r.from);
+                let mut insn = ppc::decode(word, r.from);
+                // Show the called function by name, as in the listing.
+                if let Some(t) = insn.target {
+                    if let Some(name) = self.function_name(t) {
+                        insn.operands = insn.operands.replace(&format!("0x{t:X}"), &name);
+                    }
+                }
                 let text = format!("{} {}", insn.mnemonic, insn.operands);
                 let kind = match r.kind {
                     code::RefKind::Call => "call",

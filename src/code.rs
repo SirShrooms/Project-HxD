@@ -168,7 +168,10 @@ pub fn find_xrefs(img: &Image, target: u64) -> Vec<Xref> {
                 let lo = w2 & 0xFFFF;
                 let value = match op2 {
                     24 => Some(hi | lo as u64), // ori
-                    14 | 32..=55 | 58 | 62 => Some(hi.wrapping_add(lo as i16 as i64 as u64)), // addi, loads, stores
+                    // addic (12/13, used by Sony's SNC compiler), addi (14), loads, stores
+                    12 | 13 | 14 | 32..=55 | 58 | 62 => {
+                        Some(hi.wrapping_add(lo as i16 as i64 as u64))
+                    }
                     _ => None,
                 };
                 let value = value.map(|v| v & 0xFFFF_FFFF);
@@ -1158,6 +1161,15 @@ mod tests {
         assert_eq!(data[0].from, 0x10018);
         assert_eq!(data[0].kind, RefKind::Data);
         assert_eq!(img.file_offset(0x10010), Some(0x110));
+
+        // SNC builds addresses with lis + addic: lis r4,2 / addic r4,r4,0x100
+        let mut img = sample();
+        let code = &mut img.segments[0].data;
+        code[0x18..0x1C].copy_from_slice(&0x3084_0100u32.to_be_bytes()); // addic r4,r4,0x100
+        code[0x14..0x18].copy_from_slice(&0x3C80_0002u32.to_be_bytes()); // lis r4,2
+        let data = find_xrefs(&img, 0x20100);
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].from, 0x10018);
     }
 
     #[test]

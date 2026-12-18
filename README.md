@@ -16,9 +16,11 @@
   <a href="#building-from-source">Build from source</a>
 </p>
 
-<!-- Add a screenshot: save one as docs/screenshot.png and it shows here. -->
 <p align="center">
   <img src="docs/screenshot.png" alt="Project HxD showing a PS3 EBOOT with the Code panel open" width="900">
+</p>
+<p align="center">
+  <img src="docs/structure.png" alt="Structure panel decoding a PS3 EBOOT's ELF header" width="900">
 </p>
 
 ---
